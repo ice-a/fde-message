@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Wuji Registry v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "items"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "default": "我的公开清单"
+    },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "items": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "optionalDate": {
+      "anyOf": [
+        { "const": "" },
+        {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "category"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "enum": ["site", "subscription", "device", "bank"] },
+        "status": {
+          "enum": ["active", "paused", "archived"],
+          "default": "active"
+        },
+        "provider": { "type": "string", "maxLength": 100, "default": "" },
+        "description": { "type": "string", "maxLength": 1000, "default": "" },
+        "url": {
+          "type": "string",
+          "maxLength": 2000,
+          "pattern": "^$|^https?://",
+          "default": ""
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "default": []
+        },
+        "expiresOn": { "$ref": "#/$defs/optionalDate", "default": "" },
+        "reminderDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "default": 7
+        },
+        "cost": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": null
+        },
+        "currency": {
+          "enum": ["CNY", "USD", "HKD", "EUR", "GBP", "JPY"],
+          "default": "CNY"
+        },
+        "billingCycle": {
+          "enum": ["monthly", "quarterly", "yearly", "once"],
+          "default": "monthly"
+        },
+        "autoRenew": { "type": "boolean", "default": false },
+        "model": { "type": "string", "maxLength": 100, "default": "" },
+        "acquiredOn": { "$ref": "#/$defs/optionalDate", "default": "" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

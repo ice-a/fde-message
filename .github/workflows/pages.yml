@@ -1,0 +1,48 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - uses: actions/configure-pages@v5
+      - run: npm run build
+        env:
+          WUJI_GIST_ID: ${{ vars.WUJI_GIST_ID || 'a4aac86e3575ecbad80dfa23b562d7ab' }}
+          WUJI_GIST_FILENAME: ${{ vars.WUJI_GIST_FILENAME || 'gistfile1.txt' }}
+          WUJI_ADMIN_PASSWORD: ${{ secrets.WUJI_ADMIN_PASSWORD }}
+          WUJI_GITHUB_TOKEN: ${{ secrets.WUJI_GITHUB_TOKEN }}
+          WUJI_ADMIN_CONFIG: ${{ secrets.WUJI_ADMIN_CONFIG }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
