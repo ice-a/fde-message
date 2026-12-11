@@ -62,6 +62,9 @@ watch([accessReady, () => siteConfig.value.gistId, () => siteConfig.value.filena
 onMounted(() => {
   window.addEventListener('hashchange', navigate)
   void loadSiteAccess()
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register(new URL('./sw.js', document.baseURI).href).catch(() => {})
+  }
 })
 onBeforeUnmount(() => {
   requestNumber += 1

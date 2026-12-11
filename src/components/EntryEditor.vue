@@ -6,12 +6,15 @@ import {
   categories,
   categoryLabels,
   currencies,
+  entryDisplayIcon,
+  entryIconLabels,
+  entryIcons,
   newEntry,
   parseRegistry,
   statuses,
   statusLabels,
 } from '../lib/model'
-import type { Category, Entry } from '../lib/model'
+import type { Category, Entry, EntryIcon } from '../lib/model'
 
 const props = defineProps<{ entry?: Entry; category?: Category }>()
 const emit = defineEmits<{ close: []; save: [entry: Entry] }>()
@@ -68,10 +71,33 @@ function save() {
           type="button"
           :class="{ selected: form.category === category }"
           :aria-pressed="form.category === category"
-          @click="form.category = category"
+          @click="form.category = category; form.icon = ''"
         >
           <AppIcon :name="category" :size="18" />
           {{ categoryLabels[category] }}
+        </button>
+      </div>
+      <div class="icon-picker" aria-label="图标（可选）">
+        <button
+          type="button"
+          :class="{ selected: !form.icon }"
+          :aria-pressed="!form.icon"
+          title="自动"
+          @click="form.icon = ''"
+        >
+          <AppIcon :name="entryDisplayIcon(form)" :size="17" />
+          自动
+        </button>
+        <button
+          v-for="icon in entryIcons"
+          :key="icon"
+          type="button"
+          :class="{ selected: form.icon === icon }"
+          :aria-pressed="form.icon === icon"
+          @click="form.icon = icon as EntryIcon"
+        >
+          <AppIcon :name="icon" :size="17" />
+          {{ entryIconLabels[icon as EntryIcon] }}
         </button>
       </div>
       <label class="field">

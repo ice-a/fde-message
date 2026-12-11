@@ -2,17 +2,22 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './components/AppIcon.vue'
 import AppModal from './components/AppModal.vue'
+import ThemeToggle from './components/ThemeToggle.vue'
 import EntryEditor from './components/EntryEditor.vue'
 import SiteAccessSettings from './components/SiteAccessSettings.vue'
 import { adminToken, siteConfig, updateAdminAccess } from './lib/access'
 import {
   categories,
   categoryLabels,
+  costSymbols,
   cycleLabels,
   displayCost,
   displayDate,
   dueInfo,
+  entryDisplayIcon,
   hostname,
+  matchesQuery,
+  monthlyCost,
   nextRenewalDate,
   parseRegistry,
   safeUrl,
@@ -22,14 +27,21 @@ import {
 } from './lib/model'
 import type { Category, Entry, EntryStatus, Registry } from './lib/model'
 import {
+  canRedo,
+  canUndo,
   connection,
   dirty,
   isDemo,
+  pushHistory,
+  redo,
   registry,
+  reorderEntries,
   replaceRegistry,
   startFresh,
   storageError,
+  undo,
 } from './lib/store'
+import { costBreakdown, exportCostCsv, exportCsv, exportMarkdown, exportName } from './lib/export'
 import {
   createGist,
   GistConflict,
@@ -57,6 +69,10 @@ const contextMenu = ref<string | null>(null)
 const busy = ref(false)
 const modalError = ref('')
 const toast = ref<{ message: string; error: boolean } | null>(null)
+const selected = ref<Set<string>>(new Set())
+const batchTagInput = ref('')
+const dragId = ref<string | null>(null)
+const dropTarget = ref<string | null>(null)
 const today = ref(todayString())
 const connectMode = ref<'existing' | 'create'>('existing')
 const gistInput = ref('')
@@ -132,7 +148,7 @@ const upcoming = computed(() =>
     .sort((first, second) => first.expiresOn.localeCompare(second.expiresOn)),
 )
 const visibleItems = computed(() => {
-  const needle = query.value.trim().toLowerCase()
+  const needle = query.value
   const items = registry.value.items.filter((entry) => {
     if (
       page.value === 'reminders' &&
@@ -151,27 +167,16 @@ const visibleItems = computed(() => {
       entry.status !== statusFilter.value
     )
       return false
-    return (
-      !needle ||
-      [
-        entry.name,
-        entry.provider,
-        entry.description,
-        entry.model,
-        entry.url,
-        ...entry.tags,
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(needle)
-    )
+    return matchesQuery(entry, needle)
   })
   return items.sort((first, second) =>
     sortBy.value === 'name'
       ? first.name.localeCompare(second.name, 'zh-CN')
       : sortBy.value === 'expiry'
         ? (first.expiresOn || '9999').localeCompare(second.expiresOn || '9999')
-        : second.updatedAt.localeCompare(first.updatedAt),
+        : sortBy.value === 'order'
+          ? first.order - second.order || first.createdAt.localeCompare(second.createdAt)
+          : second.updatedAt.localeCompare(first.updatedAt),
   )
 })
 const jsonContent = computed(() => serializeRegistry(registry.value))
@@ -203,12 +208,9 @@ const monthlyCosts = computed(() => {
         entry.billingCycle !== 'once',
     )
     .forEach((entry) => {
-      const divisor = { monthly: 1, quarterly: 3, yearly: 12, once: 1 }[
-        entry.billingCycle
-      ]
       amounts.set(
         entry.currency,
-        (amounts.get(entry.currency) || 0) + entry.cost! / divisor,
+        (amounts.get(entry.currency) || 0) + monthlyCost(entry),
       )
     })
   return (
@@ -217,6 +219,108 @@ const monthlyCosts = computed(() => {
       .join(' + ') || '尚未记录费用'
   )
 })
+const costGroups = computed(() => costBreakdown(registry.value))
+const totalSelected = computed(() => selected.value.size)
+
+function toggleSelect(id: string) {
+  const next = new Set(selected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selected.value = next
+}
+
+function clearSelection() {
+  selected.value = new Set()
+}
+
+function selectAllVisible() {
+  selected.value = new Set(visibleItems.value.map((entry) => entry.id))
+}
+
+function batchStatus(status: EntryStatus) {
+  if (!totalSelected.value) return
+  pushHistory('batch')
+  const stamp = new Date().toISOString()
+  registry.value = {
+    ...registry.value,
+    items: registry.value.items.map((entry) =>
+      selected.value.has(entry.id)
+        ? { ...entry, status, updatedAt: stamp }
+        : entry,
+    ),
+    updatedAt: stamp,
+  }
+  notify(`已将 ${totalSelected.value} 个条目设为「${statusLabels[status]}」`)
+  clearSelection()
+}
+
+function batchDelete() {
+  if (!totalSelected.value) return
+  const count = totalSelected.value
+  ask(
+    `删除 ${count} 个条目？`,
+    '所选条目将从草稿中删除，发布后远端清单也会更新。可通过 Ctrl+Z 撤销。',
+    `删除 ${count} 个条目`,
+    () => {
+      pushHistory('delete')
+      const stamp = new Date().toISOString()
+      registry.value = {
+        ...registry.value,
+        items: registry.value.items.filter((entry) => !selected.value.has(entry.id)),
+        updatedAt: stamp,
+      }
+      notify(`已删除 ${count} 个条目，可按 Ctrl+Z 撤销`)
+      clearSelection()
+    },
+    true,
+  )
+}
+
+function applyBatchTag() {
+  const tag = batchTagInput.value.trim()
+  if (!tag || !totalSelected.value) return
+  pushHistory('batch')
+  const stamp = new Date().toISOString()
+  const count = totalSelected.value
+  registry.value = {
+    ...registry.value,
+    items: registry.value.items.map((entry) =>
+      selected.value.has(entry.id) && !entry.tags.includes(tag)
+        ? { ...entry, tags: [...entry.tags, tag], updatedAt: stamp }
+        : entry,
+    ),
+    updatedAt: stamp,
+  }
+  notify(`已为 ${count} 个条目添加标签「${tag}」`)
+  batchTagInput.value = ''
+  clearSelection()
+}
+
+function doUndo() {
+  const label = undo()
+  if (label) notify(`已撤销上一步操作，可再次按 Ctrl+Z 继续撤销`)
+}
+
+function doRedo() {
+  if (redo()) notify('已重做上一步操作')
+}
+
+function onDragStart(id: string) {
+  dragId.value = id
+}
+
+function onDragOver(id: string) {
+  dropTarget.value = id
+}
+
+function onDrop(targetId: string) {
+  const from = dragId.value
+  dragId.value = null
+  dropTarget.value = null
+  if (!from || from === targetId) return
+  pushHistory('reorder')
+  if (!reorderEntries(from, targetId)) notify('排序未变化', true)
+}
 
 function notify(message: string, error = false) {
   clearTimeout(toastTimer)
@@ -232,6 +336,7 @@ function navigate(destination: Page) {
   query.value = ''
   contextMenu.value = null
   sidebarOpen.value = false
+  clearSelection()
 }
 function openModal(next: Modal) {
   modalError.value = ''
@@ -295,15 +400,16 @@ function removeEntry(entry: Entry) {
   contextMenu.value = null
   ask(
     '删除这个条目？',
-    `“${entry.name}”将从草稿中删除，发布后远端清单也会更新。`,
+    `“${entry.name}”将从草稿中删除，发布后远端清单也会更新。可通过 Ctrl+Z 撤销。`,
     '删除条目',
     () => {
+      pushHistory('delete')
       registry.value = {
         ...registry.value,
         items: registry.value.items.filter((item) => item.id !== entry.id),
         updatedAt: new Date().toISOString(),
       }
-      notify('条目已从草稿删除')
+      notify('条目已从草稿删除，可按 Ctrl+Z 撤销')
     },
     true,
   )
@@ -332,6 +438,7 @@ function clearDemo() {
     '将清除当前示例条目，从空白清单开始。你也可以先导出示例 JSON。',
     '创建空白清单',
     () => {
+      pushHistory('fresh')
       startFresh()
       navigate('overview')
       notify('个人清单已准备好，添加第一条记录吧')
@@ -392,12 +499,13 @@ function connect() {
     !isDemo.value &&
     (registry.value.items.length > 0 || dirty.value)
   ) {
-    if (
-      !window.confirm(
-        '连接后会用远端清单替换当前草稿。建议先导出 JSON 备份。确定继续吗？',
-      )
+    ask(
+      '连接远端清单？',
+      '连接后会用远端清单替换当前草稿，建议先导出 JSON 备份。',
+      '连接并替换草稿',
+      () => void doConnect(),
     )
-      return
+    return
   }
   void doConnect()
 }
@@ -492,16 +600,18 @@ function applyImport() {
       cause instanceof Error ? cause.message : '无法解析 JSON。'
     return
   }
-  if (
-    !window.confirm(
-      `导入将用 ${next.items.length} 个条目替换当前草稿。${connection.value ? '仍会关联当前 Gist，发布后将更新远端。' : ''}确定继续吗？`,
-    )
+  ask(
+    '确认导入？',
+    `导入将用 ${next.items.length} 个条目替换当前草稿。${connection.value ? '仍会关联当前 Gist，发布后将更新远端。' : ''}替换后可通过 Ctrl+Z 撤销。`,
+    `导入 ${next.items.length} 个条目`,
+    () => {
+      pushHistory('import')
+      replaceRegistry(next)
+      registry.value.updatedAt = new Date().toISOString()
+      modal.value = null
+      notify(`已导入 ${next.items.length} 个条目，仅保存在本地草稿`)
+    },
   )
-    return
-  replaceRegistry(next)
-  registry.value.updatedAt = new Date().toISOString()
-  modal.value = null
-  notify(`已导入 ${next.items.length} 个条目，仅保存在本地草稿`)
 }
 async function readFile(event: Event) {
   const target = event.target as HTMLInputElement
@@ -520,6 +630,21 @@ async function readFile(event: Event) {
 function exportJson() {
   downloadFile(connection.value?.filename || 'registry.json', jsonContent.value)
   notify('JSON 已导出')
+}
+
+function exportMarkdownFile() {
+  downloadFile(exportName('wuji', 'md'), exportMarkdown(registry.value), 'text/markdown')
+  notify('Markdown 已导出')
+}
+
+function exportCsvFile() {
+  downloadFile(exportName('wuji', 'csv'), exportCsv(registry.value), 'text/csv')
+  notify('CSV 已导出')
+}
+
+function exportCostsFile() {
+  downloadFile(exportName('wuji-costs', 'csv'), exportCostCsv(registry.value), 'text/csv')
+  notify('费用 CSV 已导出')
 }
 function exportCalendar() {
   const entries = registry.value.items.filter(
@@ -561,17 +686,30 @@ async function disconnect() {
   notify('已断开 Gist，本地草稿已保留')
 }
 function entryIcon(entry: Entry): string {
-  if (entry.category === 'device' && /iphone/i.test(entry.name)) return 'phone'
-  if (/icloud/i.test(entry.name)) return 'cloud'
-  if (/esim/i.test(entry.name)) return 'radio'
-  if (/笔记|博客/.test(entry.name)) return 'book'
-  if (/chatgpt/i.test(entry.name)) return 'sparkles'
-  return entry.category
+  return entryDisplayIcon(entry)
 }
 function keyboard(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
+    const active = document.activeElement
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
+    event.preventDefault()
+    doUndo()
+    return
+  }
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    (event.key.toLowerCase() === 'y' || (event.shiftKey && event.key.toLowerCase() === 'z'))
+  ) {
+    const active = document.activeElement
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
+    event.preventDefault()
+    doRedo()
+    return
+  }
   if (event.key === 'Escape') {
     contextMenu.value = null
     sidebarOpen.value = false
+    clearSelection()
   }
   if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
     event.preventDefault()
@@ -723,6 +861,7 @@ onBeforeUnmount(() => {
             }}
           </span>
           <span class="topbar-divider" />
+          <ThemeToggle />
           <button
             class="icon-button notification-button"
             aria-label="查看到期提醒"
@@ -741,6 +880,11 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <main class="main-content">
+        <div class="undo-bar">
+          <button class="text-button" :disabled="!canUndo" aria-label="撤销" title="撤销 (Ctrl+Z)" @click="doUndo"><AppIcon name="undo" :size="16" />撤销</button>
+          <button class="text-button" :disabled="!canRedo" aria-label="重做" title="重做 (Ctrl+Shift+Z)" @click="doRedo"><AppIcon name="sync" :size="16" />重做</button>
+          <span v-if="!canUndo && !canRedo" class="undo-hint">修改草稿后可撤销</span>
+        </div>
         <div class="page-heading">
           <div>
             <div class="eyebrow">
@@ -769,6 +913,14 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div class="heading-actions">
+            <button class="button button-secondary" @click="exportMarkdownFile">
+              <AppIcon name="book" :size="16" />
+              <span>Markdown</span>
+            </button>
+            <button class="button button-secondary" @click="exportCsvFile">
+              <AppIcon name="download" :size="16" />
+              <span>CSV</span>
+            </button>
             <button class="button button-secondary" @click="openJson()">
               <AppIcon name="code" :size="16" />
               <span>JSON 数据</span>
@@ -793,6 +945,32 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <template v-if="page === 'overview'">
+          <section v-if="costGroups.length" class="cost-panel" aria-label="费用概览">
+            <div class="cost-panel-heading">
+              <h2><AppIcon name="bank" :size="18" />月度费用概览</h2>
+              <button class="text-button" @click="exportCostsFile"><AppIcon name="download" :size="15" />导出费用 CSV</button>
+            </div>
+            <div class="cost-groups">
+              <div v-for="group in costGroups" :key="group.currency" class="cost-group">
+                <div class="cost-group-total">
+                  <span class="cost-currency">{{ group.currency }}</span>
+                  <strong>{{ group.monthly.toFixed(2) }}</strong>
+                  <small>月均</small>
+                </div>
+                <div class="cost-bars">
+                  <div
+                    v-for="item in group.entries.slice().sort((a, b) => b.monthly - a.monthly).slice(0, 6)"
+                    :key="item.entry.id"
+                    class="cost-bar-row"
+                  >
+                    <span class="cost-bar-name">{{ item.entry.name }}</span>
+                    <div class="cost-bar-track"><div class="cost-bar-fill" :style="{ width: `${Math.max(6, (item.monthly / group.monthly) * 100)}%` }" /></div>
+                    <span class="cost-bar-value">{{ costSymbols[group.currency as keyof typeof costSymbols] }}{{ item.monthly.toFixed(2) }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
           <section class="stats-grid" aria-label="分类统计">
             <button
               v-for="category in categories"
@@ -895,10 +1073,11 @@ onBeforeUnmount(() => {
                   </span>
                   <button
                     class="icon-button reminder-edit"
-                    :aria-label="`编辑 ${entry.name}`"
-                    @click="edit(entry)"
+                    :aria-label="`快速续费 ${entry.name}`"
+                    title="快速记录续费"
+                    @click="renew(entry)"
                   >
-                    <AppIcon name="chevron" :size="16" />
+                    <AppIcon name="sync" :size="16" />
                   </button>
                 </div>
               </div>
@@ -1098,6 +1277,7 @@ onBeforeUnmount(() => {
                 <AppIcon name="sort" :size="15" />
                 <select v-model="sortBy" aria-label="排列顺序">
                   <option value="recent">最近更新</option>
+                  <option value="order">自定义排序</option>
                   <option value="name">名称排序</option>
                   <option value="expiry">到期时间</option>
                 </select>
@@ -1129,6 +1309,15 @@ onBeforeUnmount(() => {
             <table class="entries-table">
               <thead>
                 <tr>
+                  <th class="select-cell">
+                    <input
+                      type="checkbox"
+                      class="row-check"
+                      :checked="visibleItems.length > 0 && visibleItems.every((entry) => selected.has(entry.id))"
+                      aria-label="选择全部可见条目"
+                      @change="visibleItems.length && visibleItems.every((entry) => selected.has(entry.id)) ? clearSelection() : selectAllVisible()"
+                    />
+                  </th>
                   <th>名称</th>
                   <th>分类</th>
                   <th>状态</th>
@@ -1140,7 +1329,25 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="entry in visibleItems" :key="entry.id">
+                <tr
+                  v-for="entry in visibleItems"
+                  :key="entry.id"
+                  :class="{ 'row-selected': selected.has(entry.id), 'row-dragging': dragId === entry.id, 'row-drop-target': dropTarget === entry.id }"
+                  :draggable="sortBy === 'order'"
+                  @dragstart="onDragStart(entry.id)"
+                  @dragover.prevent="sortBy === 'order' && onDragOver(entry.id)"
+                  @drop.prevent="sortBy === 'order' && onDrop(entry.id)"
+                  @dragend="dragId = null; dropTarget = null"
+                >
+                  <td class="select-cell">
+                    <input
+                      type="checkbox"
+                      class="row-check"
+                      :checked="selected.has(entry.id)"
+                      :aria-label="`选择 ${entry.name}`"
+                      @change="toggleSelect(entry.id)"
+                    />
+                  </td>
                   <td>
                     <button class="entry-name-button" @click="edit(entry)">
                       <span
@@ -1383,6 +1590,19 @@ onBeforeUnmount(() => {
               <AppIcon name="plus" :size="16" />
               添加第一条记录
             </button>
+          </div>
+          <div v-if="totalSelected" class="batch-bar" role="toolbar" aria-label="批量操作">
+            <span class="batch-count">已选 {{ totalSelected }} 项</span>
+            <button class="batch-button" @click="selectAllVisible">全选当前筛选</button>
+            <button class="batch-button" @click="batchStatus('active')">设为使用中</button>
+            <button class="batch-button" @click="batchStatus('paused')">设为已停用</button>
+            <button class="batch-button" @click="batchStatus('archived')">设为已归档</button>
+            <span class="batch-tag-wrap">
+              <input v-model="batchTagInput" maxlength="32" placeholder="添加标签…" aria-label="为所选条目添加标签" @keydown.enter="applyBatchTag" />
+              <button class="batch-button" :disabled="!batchTagInput.trim()" @click="applyBatchTag">添加</button>
+            </span>
+            <button class="batch-button danger" @click="batchDelete">删除所选</button>
+            <button class="batch-button" @click="clearSelection">取消选择</button>
           </div>
           <div class="collection-footer">
             <span>

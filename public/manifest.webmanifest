@@ -1,0 +1,19 @@
+{
+  "name": "物记 · 我的数字生活",
+  "short_name": "物记",
+  "description": "把站点、订阅、设备和银行卡整理成一份可公开订阅的清单。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -53,6 +53,8 @@ import {
   Eye,
   CheckCircle2,
   ArrowDownUp,
+  Sun,
+  Moon,
   LockKeyhole,
 } from '@lucide/vue'
 
@@ -110,6 +112,8 @@ const icons: Record<string, typeof LayoutGrid> = {
   eye: Eye,
   success: CheckCircle2,
   sort: ArrowDownUp,
+  sun: Sun,
+  moon: Moon,
   lock: LockKeyhole,
 }
 withDefaults(

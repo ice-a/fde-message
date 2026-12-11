@@ -9,6 +9,37 @@ export type EntryStatus = (typeof statuses)[number]
 export type BillingCycle = (typeof billingCycles)[number]
 export type Currency = (typeof currencies)[number]
 
+export const entryIcons = [
+  'site',
+  'subscription',
+  'device',
+  'bank',
+  'cloud',
+  'sparkles',
+  'book',
+  'terminal',
+  'phone',
+  'cpu',
+  'radio',
+  'folder',
+] as const
+export type EntryIcon = (typeof entryIcons)[number]
+
+export const entryIconLabels: Record<EntryIcon, string> = {
+  site: '站点',
+  subscription: '订阅',
+  device: '设备',
+  bank: '银行卡',
+  cloud: '云服务',
+  sparkles: 'AI',
+  book: '笔记',
+  terminal: '开发',
+  phone: '手机',
+  cpu: '硬件',
+  radio: '通信',
+  folder: '归档',
+}
+
 export interface Entry {
   id: string
   category: Category
@@ -26,6 +57,10 @@ export interface Entry {
   autoRenew: boolean
   model: string
   acquiredOn: string
+  icon: EntryIcon | ''
+  order: number
+  lastCheckedAt: string
+  lastStatus: number
   createdAt: string
   updatedAt: string
 }
@@ -131,17 +166,96 @@ export function displayDate(value: string): string {
   return `${Number(month)} 月 ${Number(day)} 日`
 }
 
+export function entryDisplayIcon(entry: Entry): EntryIcon {
+  if (entry.icon) return entry.icon
+  if (entry.category === 'device' && /iphone/i.test(entry.name)) return 'phone'
+  if (/icloud/i.test(entry.name)) return 'cloud'
+  if (/esim/i.test(entry.name)) return 'radio'
+  if (/笔记|博客/.test(entry.name)) return 'book'
+  if (/chatgpt|claude|gemini/i.test(entry.name)) return 'sparkles'
+  if (/github|gitlab|cloudflare|vercel|netlify/i.test(entry.url))
+    return 'terminal'
+  return entry.category
+}
+
+export function monthlyCost(entry: Entry): number {
+  if (
+    entry.cost === null ||
+    entry.billingCycle === 'once' ||
+    entry.status !== 'active'
+  )
+    return 0
+  const divisor = { monthly: 1, quarterly: 3, yearly: 12, once: 1 }[
+    entry.billingCycle
+  ]
+  return entry.cost / divisor
+}
+
+export const costSymbols: Record<Currency, string> = {
+  CNY: '¥',
+  USD: '$',
+  HKD: 'HK$',
+  EUR: '€',
+  GBP: '£',
+  JPY: 'JP¥',
+}
+
 export function displayCost(entry: Entry): string {
   if (entry.cost === null) return ''
-  const symbols: Record<Currency, string> = {
-    CNY: '¥',
-    USD: '$',
-    HKD: 'HK$',
-    EUR: '€',
-    GBP: '£',
-    JPY: 'JP¥',
+  return `${costSymbols[entry.currency]}${entry.cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} / ${cycleLabels[entry.billingCycle]}`
+}
+
+export function matchesQuery(entry: Entry, needle: string): boolean {
+  const query = needle.trim().toLowerCase()
+  if (!query) return true
+  const terms = query
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((term) => term.replace(/^\^|^\$$/g, ''))
+  const haystack = [
+    entry.name,
+    entry.provider,
+    entry.description,
+    entry.model,
+    entry.url,
+    entry.icon ? entryIconLabels[entry.icon] : '',
+    categoryLabels[entry.category],
+    statusLabels[entry.status],
+    ...entry.tags,
+    pinyinInitials(entry.name),
+    pinyinInitials(entry.provider),
+  ]
+    .join(' ')
+    .toLowerCase()
+  return terms.every((term) => haystack.includes(term))
+}
+
+const PINYIN_INITIALS: Record<string, string> = {
+  站: 'z', 订: 'd', 设: 's', 银: 'y', 云: 'y', 笔: 'b', 终: 'z', 开: 'k',
+  工: 'g', 常: 'c', 使: 's', 用: 'y', 停: 't', 归: 'g', 卡: 'k', 服: 'f',
+  务: 'w', 商: 's', 个: 'g', 人: 'r', 主: 'z', 页: 'y', 旅: 'l', 行: 'x',
+  流: 'l', 量: 'l', 域: 'y', 名: 'm', 续: 'x', 费: 'f', 保: 'b', 修: 'x',
+  日: 'r', 期: 'q', 备: 'b', 份: 'f', 存: 'c', 照: 'z', 片: 'p', 文: 'w',
+  件: 'j', 网: 'w', 博: 'b', 客: 'k', 实: 's', 验: 'y', 室: 's',
+  记: 'j', 挖: 'w', 过: 'g', 的: 'd', 坑: 'k', 整: 'z',
+  理: 'l', 成: 'c', 下: 'x', 一: 'y', 次: 'c', 捷: 'j', 径: 'j', 数: 's',
+  字: 'z', 生: 's', 活: 'h', 俱: 'j', 乐: 'l', 部: 'b', 购: 'g', 入: 'r',
+  随: 's', 身: 's', 携: 'x', 带: 'd', 桌: 'z', 面: 'm', 力: 'l',
+  伙: 'h', 伴: 'b', 阅: 'y', 读: 'd', 画: 'h', 香: 'x', 港: 'g', 借: 'j',
+  虚: 'x', 拟: 'n', 左: 'z', 右: 'y',
+}
+
+export function pinyinInitials(value: string): string {
+  if (!/[\u4e00-\u9fff]/.test(value)) return ''
+  let result = ''
+  for (const character of value) {
+    if (/[\u4e00-\u9fff]/.test(character)) {
+      result += PINYIN_INITIALS[character] || ''
+    } else if (/[a-z0-9]/i.test(character)) {
+      result += character.toLowerCase()
+    }
   }
-  return `${symbols[entry.currency]}${entry.cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} / ${cycleLabels[entry.billingCycle]}`
+  return result
 }
 
 export function safeUrl(value: string): string {
@@ -184,6 +298,10 @@ export function newEntry(category: Category = 'site'): Entry {
     autoRenew: false,
     model: '',
     acquiredOn: '',
+    icon: '',
+    order: 0,
+    lastCheckedAt: '',
+    lastStatus: 0,
     createdAt: now,
     updatedAt: now,
   }
@@ -309,6 +427,29 @@ export function parseRegistry(source: string): Registry {
       throw new Error(`${label}标签最多 12 个，每个 1–32 字。`)
     if (entry.autoRenew !== undefined && typeof entry.autoRenew !== 'boolean')
       throw new Error(`${label}autoRenew 必须是布尔值。`)
+    const icon =
+      entry.icon === undefined || entry.icon === ''
+        ? ''
+        : choice(entry.icon, entryIcons, `${label}图标`)
+    const orderRaw = entry.order ?? 0
+    if (
+      typeof orderRaw !== 'number' ||
+      !Number.isFinite(orderRaw) ||
+      orderRaw < 0 ||
+      orderRaw > 1000000
+    )
+      throw new Error(`${label}排序序号须为 0–1000000 的数字。`)
+    const lastCheckedAt = entry.lastCheckedAt
+      ? timestamp(entry.lastCheckedAt, `${label}检查时间`, '')
+      : ''
+    const lastStatusRaw = entry.lastStatus ?? 0
+    if (
+      typeof lastStatusRaw !== 'number' ||
+      !Number.isInteger(lastStatusRaw) ||
+      lastStatusRaw < 0 ||
+      lastStatusRaw > 999
+    )
+      throw new Error(`${label}状态码须为 0–999 的整数。`)
     return {
       id,
       name,
@@ -331,6 +472,10 @@ export function parseRegistry(source: string): Registry {
       autoRenew: entry.autoRenew === true,
       model: text(entry.model, `${label}型号`, 100),
       acquiredOn: dateText(entry.acquiredOn, `${label}购入日`),
+      icon,
+      order: orderRaw,
+      lastCheckedAt,
+      lastStatus: lastStatusRaw,
       createdAt: timestamp(entry.createdAt, `${label}创建时间`, updatedAt),
       updatedAt: timestamp(entry.updatedAt, `${label}更新时间`, updatedAt),
     }

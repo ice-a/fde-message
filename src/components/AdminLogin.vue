@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import ThemeToggle from './ThemeToggle.vue'
 import { canSetUp, setUpAccess, siteConfig, unlockAccess } from '../lib/access'
 
 const password = ref('')
@@ -38,6 +39,7 @@ onBeforeUnmount(() => {
     <div class="login-layout">
       <section class="login-intro">
         <a href="#" class="public-brand"><span class="public-logomark"><AppIcon name="subscription" :size="24" /></span>物记<span class="brand-english">WUJI</span></a>
+        <div class="login-theme-row"><ThemeToggle /></div>
         <p class="public-eyebrow">A PLACE FOR WHAT YOU KEEP</p>
         <h1>属于你的，<br />井井有条。</h1>
         <p>站点、订阅，还有日常持有的小物。<br />公开分享近况，把管理留给自己。</p>

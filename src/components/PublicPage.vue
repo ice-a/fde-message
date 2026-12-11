@@ -1,16 +1,80 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
-import { categories, categoryLabels, displayCost, dueInfo, safeUrl, statusLabels, todayString } from '../lib/model'
-import type { Category, EntryStatus, Registry } from '../lib/model'
+import ThemeToggle from './ThemeToggle.vue'
+import { categories, categoryLabels, displayCost, dueInfo, entryDisplayIcon, matchesQuery, safeUrl, statusLabels, todayString } from '../lib/model'
+import type { Category, Entry, EntryStatus, Registry } from '../lib/model'
 import { gistUrls } from '../lib/github'
 import type { GistConnection } from '../lib/github'
 
 const props = defineProps<{ registry: Registry | null; connection: GistConnection | null; loading: boolean; error: string; demo: boolean }>()
 defineEmits<{ refresh: [] }>()
-const query = ref('')
-const category = ref<Category | 'all'>('all')
-const status = ref<EntryStatus | 'all' | 'due'>('all')
+
+function readQuery(): { query: string; category: Category | 'all'; status: EntryStatus | 'all' | 'due' } {
+  const params = new URLSearchParams(location.search)
+  const rawCategory = params.get('category') || 'all'
+  const rawStatus = params.get('status') || 'all'
+  return {
+    query: params.get('q') || '',
+    category: (categories.includes(rawCategory as Category) ? rawCategory : 'all') as Category | 'all',
+    status: (['all', 'active', 'paused', 'archived', 'due'].includes(rawStatus) ? rawStatus : 'all') as EntryStatus | 'all' | 'due',
+  }
+}
+
+const initialQuery = readQuery()
+const query = ref(initialQuery.query)
+const category = ref<Category | 'all'>(initialQuery.category)
+const status = ref<EntryStatus | 'all' | 'due'>(initialQuery.status)
+const detail = ref<Entry | null>(null)
+const shareOpen = ref(false)
+const shareUrl = ref('')
+const qrData = ref('')
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+
+watch([query, category, status], () => {
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => {
+    const params = new URLSearchParams()
+    if (query.value.trim()) params.set('q', query.value.trim())
+    if (category.value !== 'all') params.set('category', category.value)
+    if (status.value !== 'all') params.set('status', status.value)
+    const search = params.toString()
+    history.replaceState(null, '', search ? `?${search}` : location.pathname)
+  }, 300)
+}, { deep: false })
+
+async function openShare() {
+  const params = new URLSearchParams()
+  if (query.value.trim()) params.set('q', query.value.trim())
+  if (category.value !== 'all') params.set('category', category.value)
+  if (status.value !== 'all') params.set('status', status.value)
+  const url = new URL(location.href)
+  url.search = params.toString()
+  url.hash = ''
+  shareUrl.value = url.href
+  qrData.value = await makeQr(url.href)
+  shareOpen.value = true
+}
+
+async function makeQr(text: string): Promise<string> {
+  try {
+    const { QRCode } = await import('../lib/qr')
+    return QRCode(text, { scale: 4, margin: 2 })
+  } catch {
+    return ''
+  }
+}
+
+function copyShare() {
+  navigator.clipboard.writeText(shareUrl.value).catch(() => {})
+}
+
+const shareVisible = computed(() => query.value.trim() !== '' || category.value !== 'all' || status.value !== 'all')
+
+function openDetail(entry: Entry) {
+  detail.value = entry
+}
+
 const today = ref(todayString())
 let dateTimer: ReturnType<typeof setInterval>
 const sectionLabels = { site: '我的站点', subscription: '订阅服务', device: '日常设备', bank: '持有的银行卡' }
@@ -25,11 +89,11 @@ const updated = computed(() => {
   return new Date(props.registry.updatedAt).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 })
 const visibleItems = computed(() => {
-  const needle = query.value.trim().toLowerCase()
+  const needle = query.value
   return items.value.filter(entry =>
     (category.value === 'all' || entry.category === category.value) &&
     (status.value === 'all' || (status.value === 'due' ? dueInfo(entry, today.value)?.urgent : entry.status === status.value)) &&
-    (!needle || [entry.name, entry.provider, entry.description, entry.model, entry.url, ...entry.tags].join(' ').toLowerCase().includes(needle)),
+    matchesQuery(entry, needle),
   )
 })
 const groups = computed(() => categories.map(value => ({ category: value, items: visibleItems.value.filter(entry => entry.category === value) })).filter(group => group.items.length))
@@ -48,7 +112,7 @@ onBeforeUnmount(() => clearInterval(dateTimer))
   <div class="public-page">
     <header class="public-header">
       <a class="public-brand" href="#"><span class="public-logomark"><AppIcon name="subscription" :size="24" /></span>物记<span class="brand-english">WUJI</span></a>
-      <div class="public-header-actions"><span class="public-readonly"><AppIcon name="eye" :size="14" />公开 · 只读</span><a href="#admin" class="public-admin-link"><AppIcon name="lock" :size="15" /><span>管理入口</span></a></div>
+      <div class="public-header-actions"><ThemeToggle /><span class="public-readonly"><AppIcon name="eye" :size="14" />公开 · 只读</span><a href="#admin" class="public-admin-link"><AppIcon name="lock" :size="15" /><span>管理入口</span></a></div>
     </header>
     <main class="public-main">
       <div v-if="demo" class="public-demo-note"><AppIcon name="inbox" :size="17" /><p><strong>这是一份演示清单。</strong> 站点尚未连接公开 Gist，下面的内容均为示例。</p></div>
@@ -81,19 +145,45 @@ onBeforeUnmount(() => clearInterval(dateTimer))
 
         <div class="public-toolbar">
           <nav class="public-category-nav" aria-label="清单分类"><button :class="{ active: category === 'all' }" :aria-pressed="category === 'all'" @click="category = 'all'">全部<span>{{ items.length }}</span></button><button v-for="value in categories" :key="value" :class="{ active: category === value }" :aria-pressed="category === value" @click="category = value"><AppIcon :name="value" :size="16" />{{ categoryLabels[value] }}<span>{{ counts[value] }}</span></button></nav>
-          <div class="public-search-row"><label class="public-search"><AppIcon name="search" :size="17" /><input v-model="query" type="search" aria-label="搜索公开清单" placeholder="搜索名称、服务商或标签" /></label><select v-model="status" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">使用中</option><option value="paused">已停用</option><option value="archived">已归档</option><option value="due">到期提醒</option></select><button class="public-refresh" aria-label="刷新公开清单" title="刷新公开清单" @click="$emit('refresh')"><AppIcon name="sync" :size="17" /></button></div>
+          <div class="public-search-row"><label class="public-search"><AppIcon name="search" :size="17" /><input v-model="query" type="search" aria-label="搜索公开清单" placeholder="搜索名称、服务商或标签" /></label><select v-model="status" aria-label="按状态筛选"><option value="all">全部状态</option><option value="active">使用中</option><option value="paused">已停用</option><option value="archived">已归档</option><option value="due">到期提醒</option></select><button v-if="shareVisible" class="public-share" aria-label="分享当前筛选" title="分享当前筛选" @click="openShare"><AppIcon name="link" :size="16" /></button><button class="public-refresh" aria-label="刷新公开清单" title="刷新公开清单" @click="$emit('refresh')"><AppIcon name="sync" :size="17" /></button></div>
         </div>
+        <Teleport to="body">
+          <div v-if="shareOpen" class="share-backdrop" @click.self="shareOpen = false">
+            <div class="share-sheet" role="dialog" aria-modal="true" aria-label="分享当前筛选">
+              <div class="share-heading"><h2>分享当前筛选</h2><button class="icon-button" aria-label="关闭分享" @click="shareOpen = false"><AppIcon name="close" /></button></div>
+              <p class="share-caption">以下链接包含当前的搜索与筛选状态，打开即可复现。</p>
+              <div class="share-url"><code>{{ shareUrl }}</code><button class="icon-button" aria-label="复制分享链接" @click="copyShare"><AppIcon name="copy" :size="16" /></button></div>
+              <img v-if="qrData" class="share-qr" :src="qrData" alt="当前筛选链接的二维码" width="180" height="180" />
+            </div>
+          </div>
+          <div v-if="detail" class="share-backdrop" @click.self="detail = null">
+            <div class="share-sheet detail-sheet" role="dialog" aria-modal="true" :aria-label="detail.name">
+              <div class="share-heading"><h2>{{ detail.name }}</h2><button class="icon-button" aria-label="关闭详情" @click="detail = null"><AppIcon name="close" /></button></div>
+              <p class="detail-provider">{{ detail.provider || categoryLabels[detail.category] }}<span v-if="detail.model"> · {{ detail.model }}</span></p>
+              <p v-if="detail.description" class="detail-description">{{ detail.description }}</p>
+              <dl class="detail-facts">
+                <div><dt>状态</dt><dd>{{ statusLabels[detail.status] }}</dd></div>
+                <div v-if="displayCost(detail)"><dt>费用</dt><dd>{{ displayCost(detail) }}<small v-if="detail.autoRenew">自动续费</small></dd></div>
+                <div v-if="detail.acquiredOn"><dt>入手日期</dt><dd>{{ detail.acquiredOn }}</dd></div>
+                <div v-if="detail.expiresOn"><dt>{{ detail.category === 'device' ? '保修到期' : '到期日期' }}</dt><dd>{{ detail.expiresOn }}<small v-if="dueInfo(detail, today)">{{ dueInfo(detail, today)?.label }}</small></dd></div>
+                <div v-if="detail.lastCheckedAt"><dt>上次检查</dt><dd>{{ detail.lastCheckedAt.slice(0, 10) }}<small :class="detail.lastStatus && detail.lastStatus < 400 ? 'ok' : 'bad'">{{ detail.lastStatus ? `HTTP ${detail.lastStatus}` : '无法连接' }}</small></dd></div>
+              </dl>
+              <div v-if="detail.tags.length" class="detail-tags"><span v-for="tag in detail.tags" :key="tag">{{ tag }}</span></div>
+              <a v-if="safeUrl(detail.url)" class="button button-primary detail-link" :href="safeUrl(detail.url)" target="_blank" rel="noopener noreferrer"><AppIcon name="upRight" :size="17" />访问 {{ detail.name }}</a>
+            </div>
+          </div>
+        </Teleport>
 
         <div v-if="!visibleItems.length" class="public-message"><AppIcon name="inbox" :size="32" /><h2>{{ items.length ? '没有找到符合条件的条目' : '清单还在慢慢整理' }}</h2><p>{{ items.length ? '换个关键词，或者看看其他分类。' : '有了新的记录，就会出现在这里。' }}</p><button v-if="items.length" class="button button-secondary" @click="resetFilters">清除筛选</button></div>
         <section v-for="group in groups" :key="group.category" class="public-section" :aria-label="sectionLabels[group.category]">
           <div class="public-section-heading"><div><AppIcon :name="group.category" :size="19" /><h2>{{ sectionLabels[group.category] }}</h2><span>{{ group.items.length.toString().padStart(2, '0') }}</span></div><p>{{ sectionDescriptions[group.category] }}</p></div>
-          <div class="public-card-grid"><article v-for="entry in group.items" :key="entry.id" class="public-entry" :class="{ 'public-entry-inactive': entry.status !== 'active' }">
-            <div class="public-entry-top"><span class="public-entry-icon" :class="`tone-${entry.category}`"><AppIcon :name="entry.category" :size="22" /></span><span class="public-status" :class="entry.status"><i></i>{{ statusLabels[entry.status] }}</span></div>
+          <div class="public-card-grid"><article v-for="entry in group.items" :key="entry.id" class="public-entry public-entry-click" :class="{ 'public-entry-inactive': entry.status !== 'active' }" role="button" tabindex="0" @click="openDetail(entry)" @keydown.enter="openDetail(entry)" @keydown.space.prevent="openDetail(entry)">
+            <div class="public-entry-top"><span class="public-entry-icon" :class="`tone-${entry.category}`"><AppIcon :name="entryDisplayIcon(entry)" :size="22" /></span><span class="public-status" :class="entry.status"><i></i>{{ statusLabels[entry.status] }}</span></div>
             <h3>{{ entry.name }}</h3><p class="public-provider">{{ entry.provider || categoryLabels[entry.category] }}</p><p class="public-entry-description">{{ entry.description || (entry.category === 'bank' ? '持有记录 · 不包含账户或卡片凭据' : '已收录在我的公开清单中。') }}</p>
-            <dl v-if="entry.model || displayCost(entry) || entry.expiresOn || entry.acquiredOn" class="public-entry-details">
+            <dl v-if="entry.model || displayCost(entry) || entry.expiresOn || entry.acquiredOn || entry.lastCheckedAt" class="public-entry-details">
               <div v-if="entry.model"><dt>型号</dt><dd>{{ entry.model }}</dd></div><div v-if="displayCost(entry)"><dt>费用</dt><dd>{{ displayCost(entry) }}<small v-if="entry.autoRenew">自动续费</small></dd></div><div v-if="entry.acquiredOn"><dt>入手日期</dt><dd>{{ entry.acquiredOn }}</dd></div><div v-if="entry.expiresOn"><dt>{{ entry.category === 'device' ? '保修到期' : '到期日期' }}</dt><dd :class="{ 'public-due': dueInfo(entry, today)?.urgent }">{{ entry.expiresOn }}<small v-if="dueInfo(entry, today)">{{ dueInfo(entry, today)?.label }}</small></dd></div>
             </dl>
-            <div class="public-entry-footer"><div class="public-tags"><span v-for="tag in entry.tags.slice(0, 3)" :key="tag">{{ tag }}</span><span v-if="!entry.tags.length">{{ categoryLabels[entry.category] }}</span></div><a v-if="safeUrl(entry.url)" :href="safeUrl(entry.url)" target="_blank" rel="noopener noreferrer" :aria-label="`访问${entry.name}`" title="访问站点"><AppIcon name="upRight" :size="19" /></a></div>
+            <div class="public-entry-footer"><div class="public-tags"><span v-for="tag in entry.tags.slice(0, 3)" :key="tag">{{ tag }}</span><span v-if="!entry.tags.length">{{ categoryLabels[entry.category] }}</span></div><span v-if="entry.lastCheckedAt" class="public-check" :class="entry.lastStatus && entry.lastStatus < 400 ? 'ok' : 'bad'" :title="`上次检查：${entry.lastCheckedAt.slice(0, 10)}`"><i></i>{{ entry.lastStatus ? `HTTP ${entry.lastStatus}` : '离线' }}</span><a v-if="safeUrl(entry.url)" :href="safeUrl(entry.url)" target="_blank" rel="noopener noreferrer" :aria-label="`访问${entry.name}`" title="访问站点" @click.stop><AppIcon name="upRight" :size="19" /></a></div>
           </article></div>
         </section>
       </template>

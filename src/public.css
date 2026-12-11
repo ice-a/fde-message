@@ -48,8 +48,8 @@
   display: grid;
   place-items: center;
   border-radius: 10px;
-  background: linear-gradient(145deg, #0a84ff, #0055d4);
-  color: #ffffff;
+  background: var(--brand-gradient);
+  color: var(--on-accent);
   box-shadow: 0 3px 10px rgba(0, 113, 227, 0.25);
 }
 
@@ -203,14 +203,11 @@
   flex-shrink: 0;
   border-radius: 24px;
   padding: 22px;
-  background: rgba(255, 255, 255, 0.88);
+  background: var(--surface-translucent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   color: var(--label-primary);
-  box-shadow:
-    0 20px 44px rgba(0, 0, 0, 0.07),
-    0 2px 6px rgba(0, 0, 0, 0.03),
-    0 0 0 1px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-card-hover);
   position: relative;
 }
 
@@ -384,8 +381,8 @@
 .public-reminders {
   padding: 13px 18px;
   border-radius: 16px;
-  background: rgba(255, 149, 0, 0.08);
-  border: 1px solid rgba(255, 149, 0, 0.18);
+  background: var(--orange-soft);
+  border: 1px solid var(--orange-border);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -414,8 +411,8 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(255, 149, 0, 0.16);
+  background: var(--surface);
+  border: 1px solid var(--orange-border);
   border-radius: var(--radius-pill);
   padding: 4px 11px;
 }
@@ -446,14 +443,15 @@
   font-size: 12.5px;
   font-weight: 600;
   color: var(--orange-text);
-  background: rgba(255, 255, 255, 0.9);
-  padding: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--orange-border);
+  padding: 5px 12px;
   border-radius: var(--radius-pill);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .public-reminders > button:hover {
-  background: #ffffff;
+  background: var(--surface);
 }
 
 /* Public Filter Toolbar */
@@ -495,7 +493,7 @@
 
 .public-category-nav > button.active {
   background: var(--label-primary);
-  color: #ffffff;
+  color: var(--surface);
   font-weight: 600;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
@@ -834,7 +832,7 @@
 }
 
 .public-entry-footer > a:hover {
-  color: #ffffff;
+  color: var(--on-accent);
   background: var(--accent);
 }
 
@@ -1106,6 +1104,16 @@
 }
 
 /* Access Loading / Error State */
+.login-theme-row {
+  margin-top: 14px;
+}
+
+@media (max-width: 620px) {
+  .login-theme-row {
+    margin-bottom: 16px;
+  }
+}
+
 .access-state {
   min-height: 100dvh;
   display: flex;
@@ -1148,10 +1156,10 @@
   top: 0;
   z-index: 35;
   height: 40px;
-  background: rgba(235, 243, 253, 0.86);
+  background: var(--banner-bg);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid rgba(0, 113, 227, 0.14);
+  border-bottom: 1px solid var(--banner-border);
   padding: 0 24px;
   display: flex;
   align-items: center;
@@ -1159,7 +1167,7 @@
   gap: 12px;
   font-size: 12px;
   font-weight: 500;
-  color: #0058b0;
+  color: var(--banner-text);
 }
 
 .admin-access-bar > span,
@@ -1175,13 +1183,13 @@
   font-weight: 600;
   padding: 4px 11px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--surface);
   color: var(--label-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .admin-access-bar > button:hover {
-  background: #ffffff;
+  background: var(--surface);
   color: var(--accent);
 }
 
